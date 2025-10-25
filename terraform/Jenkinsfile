@@ -1,0 +1,125 @@
+pipeline {
+    agent any
+    
+    environment {
+        AWS_REGION = 'ap-south-1'
+        TERRAFORM_VERSION = '1.12.2'
+    }
+    
+    parameters {
+        // Creates a parameter for destroy confirmation (like your GitHub Actions input)
+        choice(
+            choices: ['no', 'yes'],
+            description: 'Are you sure you want to destroy the Infrastructure?',
+            name: 'CONFIRM_DESTROY'
+        )
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                // Step 1: Get code from GitHub
+                git branch: 'main', 
+                    url: 'https://github.com/Induzzz/shopp-app.git'
+            }
+        }
+        
+        stage('Setup Terraform') {
+            steps {
+                // Step 2: Install Terraform
+                sh '''
+                    wget https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip
+                    unzip terraform_${TERRAFORM_VERSION}_linux_amd64.zip
+                    sudo mv terraform /usr/local/bin/
+                '''
+            }
+        }
+        
+        stage('Terraform Init') {
+            steps {
+                // Step 3: Initialize Terraform
+                dir('terraform') {
+                    withCredentials([[
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-creds',
+                        accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                        secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                    ]]) {
+                        sh 'terraform init'
+                    }
+                }
+            }
+        }
+        
+        stage('Terraform Format') {
+            steps {
+                // Step 4: Format Terraform code
+                dir('terraform') {
+                    sh 'terraform fmt -check'
+                }
+            }
+        }
+        
+        stage('Terraform Validate') {
+            steps {
+                // Step 5: Validate Terraform configuration
+                dir('terraform') {
+                    sh 'terraform validate'
+                }
+            }
+        }
+        
+        stage('Terraform Plan') {
+            steps {
+                // Step 6: Create execution plan
+                dir('terraform') {
+                    withCredentials([[
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-creds',
+                        accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                        secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                    ]]) {
+                        sh 'terraform plan'
+                    }
+                }
+            }
+        }
+        
+        stage('Terraform Apply/Destroy') {
+            steps {
+                script {
+                    // Step 7: Apply or Destroy based on parameter
+                    dir('terraform') {
+                        withCredentials([[
+                            $class: 'AmazonWebServicesCredentialsBinding',
+                            credentialsId: 'aws-creds',
+                            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                        ]]) {
+                            if (params.CONFIRM_DESTROY == 'yes') {
+                                echo 'Destroying infrastructure...'
+                                sh 'terraform destroy -auto-approve'
+                            } else {
+                                echo 'Creating infrastructure...'
+                                sh 'terraform apply -auto-approve'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    post {
+        always {
+            // Cleanup and notification
+            echo 'Terraform execution completed'
+        }
+        success {
+            echo 'Infrastructure deployment successful!'
+        }
+        failure {
+            echo 'Infrastructure deployment failed!'
+        }
+    }
+}

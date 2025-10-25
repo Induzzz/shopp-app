@@ -1,0 +1,76 @@
+pipeline {
+    agent any
+    
+    environment {
+        AWS_REGION = 'ap-south-1'
+        PACKER_VERSION = '1.9.4'
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                // Step 1: Get code from GitHub
+                git branch: 'main', 
+                    url: 'https://github.com/Induzzz/shopp-app.git'
+            }
+        }
+        
+        stage('Setup Packer') {
+            steps {
+                // Step 2: Install Packer
+                sh '''
+                    wget https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip
+                    unzip packer_${PACKER_VERSION}_linux_amd64.zip
+                    sudo mv packer /usr/local/bin/
+                '''
+            }
+        }
+        
+        stage('Initialize Packer') {
+            steps {
+                // Step 3: Initialize Packer plugins
+                dir('packer') {
+                    sh 'packer init .'
+                }
+            }
+        }
+        
+        stage('Validate Packer Template') {
+            steps {
+                // Step 4: Validate Packer configuration
+                dir('packer') {
+                    sh 'packer validate .'
+                }
+            }
+        }
+        
+        stage('Build AMI') {
+            steps {
+                // Step 5: Build the AMI using Packer
+                dir('packer') {
+                    withCredentials([[
+                        $class: 'AmazonWebServicesCredentialsBinding',
+                        credentialsId: 'aws-creds',
+                        accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                        secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                    ]]) {
+                        sh 'packer build .'
+                    }
+                }
+            }
+        }
+    }
+    
+    post {
+        always {
+            // Cleanup step - always runs
+            echo 'Packer build process completed'
+        }
+        success {
+            echo 'AMI built successfully!'
+        }
+        failure {
+            echo 'AMI build failed!'
+        }
+    }
+}
